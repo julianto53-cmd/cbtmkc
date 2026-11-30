@@ -201,9 +201,10 @@ export async function parseWordDocx(buffer: Buffer, saveImage: WordImageSaver): 
         qType = tipeMatch[1].toUpperCase() as QuestionType;
         line = line.replace(tipeMatch[0], '').trim();
       }
-      const bobotMatch = line.match(/\[BOBOT:\s*(\d+(?:\.\d+)?)\s*\]/i);
+      const bobotMatch = line.match(/\[BOBOT:\s*(\d+(?:[.,]\d+)?)\s*\]/i);
       if (bobotMatch) {
-        maxScore = Number(bobotMatch[1]) || 10;
+        const parsedBobot = Number(bobotMatch[1].replace(',', '.'));
+        maxScore = Number.isFinite(parsedBobot) && parsedBobot > 0 ? parsedBobot : 10;
         line = line.replace(bobotMatch[0], '').trim();
       }
       const kunciMatch = line.match(/\[KUNCI:\s*([^\]]+)\]/i);

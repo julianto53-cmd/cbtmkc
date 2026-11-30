@@ -45,6 +45,7 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
 
   // Word Import Preview State
   const [previewItems, setPreviewItems] = useState<ParsedWordQuestion[] | null>(null);
+  const [previewScoreDrafts, setPreviewScoreDrafts] = useState<Record<string, string>>({});
   const [selectedPreviewIds, setSelectedPreviewIds] = useState<Set<string>>(new Set());
   const [importingWord, setImportingWord] = useState(false);
   const [savingPreview, setSavingPreview] = useState(false);
@@ -54,7 +55,7 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
   const [qType, setQType] = useState<QuestionType>('PG');
   const [qPrompt, setQPrompt] = useState('');
   const [qImageUrl, setQImageUrl] = useState('');
-  const [qMaxScore, setQMaxScore] = useState(10);
+  const [qMaxScore, setQMaxScore] = useState('10');
   const [qPgOptions, setQPgOptions] = useState([
     { id: 'A', text: '' },
     { id: 'B', text: '' },
@@ -86,7 +87,7 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
   const [editQType, setEditQType] = useState<QuestionType>('PG');
   const [editQPrompt, setEditQPrompt] = useState('');
   const [editQImageUrl, setEditQImageUrl] = useState('');
-  const [editQMaxScore, setEditQMaxScore] = useState(10);
+  const [editQMaxScore, setEditQMaxScore] = useState('10');
   const [editQPgOptions, setEditQPgOptions] = useState<Array<{ id: string; text: string }>>([]);
   const [editQPgCorrect, setEditQPgCorrect] = useState('A');
   const [editQPgkCorrect, setEditQPgkCorrect] = useState<string[]>([]);
@@ -268,6 +269,12 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
       answerKey = { referenceAnswer: qEsaiRef };
     }
 
+    const parsedCreateWeight = parseDecimalInput(qMaxScore);
+    if (!Number.isFinite(parsedCreateWeight) || parsedCreateWeight <= 0) {
+      setErrorMsg('Bobot nilai soal harus berupa angka lebih dari 0 (contoh: 2.5 atau 10).');
+      return;
+    }
+
     try {
       await apiFetch(`/api/teacher/banks/${selectedBankId}/questions`, {
         method: 'POST',
@@ -277,11 +284,12 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
           imageUrl: qImageUrl,
           options,
           answerKey,
-          maxScore: qMaxScore,
+          maxScore: parsedCreateWeight,
         }),
       });
       setQPrompt('');
       setQImageUrl('');
+      setQMaxScore('10');
       setShowNewQuestion(false);
       setStatusMsg('Soal berhasil ditambahkan ke bank soal.');
       await loadBankDetail(selectedBankId);
@@ -289,6 +297,17 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
     } catch (err: any) {
       setErrorMsg(err.message);
     }
+  };
+
+  const parseDecimalInput = (raw: string | number | undefined): number => {
+    const cleaned = String(raw ?? '').trim().replace(',', '.');
+    if (!cleaned) return NaN;
+    return Number(cleaned);
+  };
+
+  const sanitizeDecimalText = (val: string, allowNegative = false): string => {
+    const pattern = allowNegative ? /^-?\d*[.,]?\d*$/ : /^\d*[.,]?\d*$/;
+    return pattern.test(val) ? val : val.slice(0, -1);
   };
 
   const parseJsonSafe = (raw: string, fallback: any) => {
@@ -307,7 +326,7 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
     setEditQType(q.q_type);
     setEditQPrompt(q.prompt_text || '');
     setEditQImageUrl(q.image_url || '');
-    setEditQMaxScore(Number(q.max_score) || 10);
+    setEditQMaxScore(String(q.max_score ?? 10));
 
     const optList: Array<{ id: string; text: string }> = Array.isArray(opts)
       ? opts
@@ -404,6 +423,13 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
       answerKey = { referenceAnswer: editQEsaiRef };
     }
 
+    const parsedEditWeight = parseDecimalInput(editQMaxScore);
+    if (!Number.isFinite(parsedEditWeight) || parsedEditWeight <= 0) {
+      setErrorMsg('Bobot nilai soal harus berupa angka lebih dari 0 (contoh: 2.5 atau 10).');
+      setSavingQuestionEdit(false);
+      return;
+    }
+
     try {
       await apiFetch(`/api/teacher/questions/${editingQuestionId}`, {
         method: 'PUT',
@@ -413,7 +439,7 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
           imageUrl: editQImageUrl,
           options,
           answerKey,
-          maxScore: editQMaxScore,
+          maxScore: parsedEditWeight,
         }),
       });
       setEditingQuestionId(null);
@@ -462,6 +488,11 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
         body: fd,
       });
       setPreviewItems(data.previewQuestions || []);
+      const drafts: Record<string, string> = {};
+      (data.previewQuestions || []).forEach((q) => {
+        drafts[q.tempId] = String(q.maxScore ?? 10);
+      });
+      setPreviewScoreDrafts(drafts);
       setSelectedPreviewIds(new Set((data.previewQuestions || []).map((q) => q.tempId)));
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal memproses file Word.');
@@ -472,9 +503,21 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
 
   const handleSaveWordPreview = async () => {
     if (!selectedBankId || !previewItems) return;
-    const chosen = previewItems.filter((p) => selectedPreviewIds.has(p.tempId));
-    if (chosen.length === 0) return;
+    const chosenRaw = previewItems.filter((p) => selectedPreviewIds.has(p.tempId));
+    if (chosenRaw.length === 0) return;
 
+    const chosen: ParsedWordQuestion[] = [];
+    for (const item of chosenRaw) {
+      const draft = previewScoreDrafts[item.tempId];
+      const parsed = draft !== undefined ? parseDecimalInput(draft) : item.maxScore;
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setErrorMsg(`Bobot nilai soal "${item.promptText.slice(0, 30)}..." harus lebih dari 0 (contoh: 2.5 atau 2,5).`);
+        return;
+      }
+      chosen.push({ ...item, maxScore: Number(parsed.toFixed(2)) });
+    }
+
+    setErrorMsg('');
     setSavingPreview(true);
     try {
       const resp = await apiFetch<{ insertedCount: number }>(`/api/teacher/banks/${selectedBankId}/questions`, {
@@ -482,6 +525,7 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
         body: JSON.stringify({ questions: chosen }),
       });
       setPreviewItems(null);
+      setPreviewScoreDrafts({});
       setStatusMsg(`${resp.insertedCount} soal dari Word berhasil diperiksa dan disimpan ke bank soal.`);
       await loadBankDetail(selectedBankId);
       await loadBanksAndExams();
@@ -602,18 +646,20 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
     if (!inspectingSession) return;
     const grades = inspectingSession.questions.map((q) => {
       const ed = manualEdits[q.id];
+      const parsedScore = parseDecimalInput(ed?.score);
       return {
         questionId: q.id,
-        manualScore: Number(ed?.score) || 0,
+        manualScore: Number.isFinite(parsedScore) ? Math.max(0, parsedScore) : 0,
         teacherNote: ed?.note || '',
         useAutoScore: Boolean(ed?.useAuto),
       };
     });
+    const parsedAdj = parseDecimalInput(sessionAdjustment);
     const resp = await apiFetch<{ finalScore: number }>(`/api/teacher/sessions/${inspectingSession.session.id}/grade`, {
       method: 'POST',
       body: JSON.stringify({
         grades,
-        manualScoreAdjustment: Number(sessionAdjustment) || 0,
+        manualScoreAdjustment: Number.isFinite(parsedAdj) ? parsedAdj : 0,
       }),
     });
     setStatusMsg(`Nilai peserta diperbarui. Nilai akhir sekarang: ${resp.finalScore}`);
@@ -911,16 +957,25 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
                               <div className="flex items-center gap-2 text-xs">
                                 <span>Bobot:</span>
                                 <input
-                                  type="number"
-                                  min={1}
-                                  value={item.maxScore}
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={previewScoreDrafts[item.tempId] ?? String(item.maxScore)}
                                   onChange={(e) => {
-                                    const val = Number(e.target.value) || 10;
-                                    setPreviewItems((prev) =>
-                                      prev ? prev.map((x) => (x.tempId === item.tempId ? { ...x, maxScore: val } : x)) : null
-                                    );
+                                    const cleaned = sanitizeDecimalText(e.target.value);
+                                    setPreviewScoreDrafts((prev) => ({ ...prev, [item.tempId]: cleaned }));
+                                    const val = parseDecimalInput(cleaned);
+                                    if (Number.isFinite(val) && val > 0) {
+                                      setPreviewItems((prev) =>
+                                        prev
+                                          ? prev.map((x) =>
+                                              x.tempId === item.tempId ? { ...x, maxScore: Number(val.toFixed(2)) } : x
+                                            )
+                                          : null
+                                      );
+                                    }
                                   }}
-                                  className="w-16 px-2 py-1 rounded border border-slate-300 font-mono text-xs"
+                                  placeholder="2.5"
+                                  className="w-20 px-2 py-1 rounded border border-slate-300 font-mono text-xs"
                                 />
                               </div>
                             </div>
@@ -981,14 +1036,18 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
                           <option value="ISIAN">ISIAN (Isian Singkat)</option>
                           <option value="ESAI">ESAI (Uraian)</option>
                         </select>
-                        <input
-                          type="number"
-                          min={1}
-                          value={qMaxScore}
-                          onChange={(e) => setQMaxScore(Number(e.target.value) || 10)}
-                          className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
-                          title="Bobot Skor"
-                        />
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-slate-500">Bobot:</span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="cth: 2.5"
+                            value={qMaxScore}
+                            onChange={(e) => setQMaxScore(sanitizeDecimalText(e.target.value))}
+                            className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                            title="Bobot Skor (bisa desimal, contoh: 2.5 atau 2,5)"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1225,14 +1284,18 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
                                     <option value="ISIAN">ISIAN (Isian Singkat)</option>
                                     <option value="ESAI">ESAI (Uraian)</option>
                                   </select>
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    value={editQMaxScore}
-                                    onChange={(e) => setEditQMaxScore(Number(e.target.value) || 10)}
-                                    className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
-                                    title="Bobot Skor"
-                                  />
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs text-slate-500">Bobot:</span>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      placeholder="cth: 2.5"
+                                      value={editQMaxScore}
+                                      onChange={(e) => setEditQMaxScore(sanitizeDecimalText(e.target.value))}
+                                      className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                                      title="Bobot Skor (bisa desimal, contoh: 2.5 atau 2,5)"
+                                    />
+                                  </div>
                                 </div>
                               </div>
 
@@ -2236,15 +2299,14 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
                           <div className="flex items-center gap-2">
                             <span>Skor Butir:</span>
                             <input
-                              type="number"
-                              min={0}
-                              max={q.max_score}
-                              step="0.5"
+                              type="text"
+                              inputMode="decimal"
+                              placeholder="cth: 2.5"
                               value={ed.score}
                               onChange={(e) =>
                                 setManualEdits((prev) => ({
                                   ...prev,
-                                  [q.id]: { ...ed, score: e.target.value },
+                                  [q.id]: { ...ed, score: sanitizeDecimalText(e.target.value) },
                                 }))
                               }
                               className="w-20 px-2 py-1 rounded border border-slate-300 font-mono"
@@ -2273,10 +2335,11 @@ export function TeacherPanel({ user }: TeacherPanelProps) {
                 <div className="flex items-center gap-3 text-xs">
                   <label className="font-medium text-slate-700">Penyesuaian Nilai Akhir Manual (+/-):</label>
                   <input
-                    type="number"
-                    step="0.5"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="cth: 2.5"
                     value={sessionAdjustment}
-                    onChange={(e) => setSessionAdjustment(e.target.value)}
+                    onChange={(e) => setSessionAdjustment(sanitizeDecimalText(e.target.value, true))}
                     className="w-24 px-2.5 py-1.5 rounded border border-slate-300 font-mono"
                   />
                 </div>

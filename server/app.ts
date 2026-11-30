@@ -1291,6 +1291,8 @@ export function createApp() {
 
           const optsJson = typeof item.options === 'string' ? item.options : JSON.stringify(item.options ?? {});
           const keyJson = typeof item.answerKey === 'string' ? item.answerKey : JSON.stringify(item.answerKey ?? {});
+          const rawWeight = Number(String(item.maxScore ?? item.max_score ?? '').trim().replace(',', '.'));
+          const parsedWeight = Number.isFinite(rawWeight) && rawWeight > 0 ? Number(rawWeight.toFixed(2)) : 10;
           const newId = await tx.insertReturningId(
             `
             INSERT INTO questions (bank_id, owner_id, q_type, prompt_text, image_url, options_json, answer_key_json, max_score, difficulty_tag, explanation, sort_order, created_at)
@@ -1304,7 +1306,7 @@ export function createApp() {
               String(item.imageUrl || item.image_url || ''),
               optsJson,
               keyJson,
-              Number(item.maxScore || item.max_score) || 10,
+              parsedWeight,
               String(item.difficultyTag || item.difficulty_tag || 'Sedang'),
               String(item.explanation || ''),
               nextSort++,
@@ -1338,6 +1340,10 @@ export function createApp() {
       }
 
       const { qType, promptText, imageUrl, options, answerKey, maxScore, difficultyTag, explanation } = req.body || {};
+      const parsedEditWeight = Number(String(maxScore ?? '').trim().replace(',', '.'));
+      const finalEditWeight = Number.isFinite(parsedEditWeight) && parsedEditWeight > 0
+        ? Number(parsedEditWeight.toFixed(2))
+        : q.max_score;
       await db.run(
         `
         UPDATE questions
@@ -1350,7 +1356,7 @@ export function createApp() {
           String(imageUrl ?? q.image_url),
           options !== undefined ? JSON.stringify(options) : q.options_json,
           answerKey !== undefined ? JSON.stringify(answerKey) : q.answer_key_json,
-          Number(maxScore) || q.max_score,
+          finalEditWeight,
           String(difficultyTag || q.difficulty_tag),
           String(explanation ?? q.explanation),
           qId,
@@ -1823,7 +1829,7 @@ export function createApp() {
                   session.exam_id,
                   session.student_id,
                   Number(g.questionId),
-                  Math.max(0, Number(g.manualScore) || 0),
+                  Math.max(0, Number(String(g.manualScore ?? 0).trim().replace(',', '.')) || 0),
                   String(g.teacherNote || ''),
                   now,
                 ]
@@ -1832,8 +1838,9 @@ export function createApp() {
           }
         }
         if (manualScoreAdjustment !== undefined) {
+          const adjNum = Number(String(manualScoreAdjustment ?? 0).trim().replace(',', '.'));
           await tx.run('UPDATE exam_sessions SET manual_score_adjustment = ? WHERE id = ?', [
-            Number(manualScoreAdjustment) || 0,
+            Number.isFinite(adjNum) ? adjNum : 0,
             sessionId,
           ]);
         }
